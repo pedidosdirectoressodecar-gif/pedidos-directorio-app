@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <base target="_top">
+  <meta charset="UTF-8">
+  <?!= include('Estilos'); ?>
+</head>
+<body>
+
+  <!-- Banda decorativa superior (se completa el fondo por JS con la imagen de marca) -->
+  <div id="cenefaSuperior" class="cenefa-superior"></div>
+
+  <!-- Pantalla de carga inicial -->
+  <div id="pantallaCarga" class="pantalla-carga">
+    <div class="spinner"></div>
+    <p>Cargando…</p>
+  </div>
+
+  <!-- PANTALLA 1: Bienvenida -->
+  <section id="pantallaInicio" class="pantalla oculto">
+    <div class="inicio-contenido">
+      <img id="logoEmpresa" class="logo" alt="Logo" style="display:none;">
+      <h1 id="tituloInicio">Pedido de Fiambres</h1>
+      <p class="subtitulo">Realiza tu pedido en menos de un minuto. Agrega los productos que necesites y envialo.</p>
+      <button class="btn btn-primario btn-grande" onclick="irAFormulario()">Comenzar pedido</button>
+      <button id="btnVerCatalogo" class="btn btn-secundario" onclick="abrirCatalogo()" style="display:none;">Ver catalogo</button>
+    </div>
+  </section>
+
+  <!-- PANTALLA 2: Formulario -->
+  <section id="pantallaFormulario" class="pantalla oculto">
+    <header class="barra-superior">
+      <button class="btn-volver" onclick="volverInicio()">‹</button>
+      <span>Nuevo pedido</span>
+    </header>
+
+    <div class="contenido">
+      <div class="campo">
+        <label for="nombre">Nombre y apellido *</label>
+        <input type="text" id="nombre" placeholder="Ej: Juan Perez" autocomplete="name">
+      </div>
+
+      <div class="campo">
+        <label for="cooperativa">Cooperativa *</label>
+        <select id="cooperativa"><option value="">Seleccionar…</option></select>
+      </div>
+
+      <div class="fila-doble">
+        <div class="campo">
+          <label for="fechaRetiro">Fecha de retiro *</label>
+          <input type="date" id="fechaRetiro">
+        </div>
+        <div class="campo">
+          <label for="horaRetiro">Horario *</label>
+          <select id="horaRetiro"><option value="">Seleccionar…</option></select>
+        </div>
+      </div>
+      <p id="notaFecha" class="nota-fecha"></p>
+
+      <div class="campo">
+        <label for="observaciones">Observaciones generales</label>
+        <textarea id="observaciones" rows="2" placeholder="Opcional"></textarea>
+      </div>
+
+      <h2 class="titulo-seccion">Productos</h2>
+      <div id="listaProductos"></div>
+
+      <button class="btn btn-agregar" onclick="agregarTarjetaProducto()">+ Agregar producto</button>
+
+      <div class="campo campo-clave">
+        <label for="claveAdmin">Clave (no completar)</label>
+        <input type="password" id="claveAdmin" autocomplete="off" oninput="alCambiarClave()">
+      </div>
+
+      <button class="btn btn-primario btn-grande btn-enviar" onclick="enviarPedido()">Enviar pedido</button>
+    </div>
+  </section>
+
+  <!-- PANTALLA 2b: Resumen / confirmacion previa -->
+  <section id="pantallaResumen" class="pantalla oculto">
+    <header class="barra-superior">
+      <button class="btn-volver" onclick="volverDeLResumen()">‹</button>
+      <span>Revisar pedido</span>
+    </header>
+
+    <div class="contenido">
+      <p class="aviso-resumen">Revisa que todo este correcto antes de enviar.</p>
+
+      <div class="tarjeta-resumen-datos">
+        <div class="dato-resumen"><span class="etq">Solicitante</span><span id="resNombre"></span></div>
+        <div class="dato-resumen"><span class="etq">Cooperativa</span><span id="resCooperativa"></span></div>
+        <div class="dato-resumen"><span class="etq">Fecha de retiro</span><span id="resFecha"></span></div>
+        <div class="dato-resumen"><span class="etq">Horario</span><span id="resHora"></span></div>
+        <div class="dato-resumen" id="resObsCont"><span class="etq">Observaciones</span><span id="resObs"></span></div>
+      </div>
+
+      <h2 class="titulo-seccion">Productos <span id="resContadorProd" class="contador-prod"></span></h2>
+      <div id="listaResumen"></div>
+
+      <button class="btn btn-primario btn-grande btn-enviar" onclick="confirmarEnvio()">Confirmar y enviar</button>
+      <button class="btn btn-secundario btn-grande" onclick="volverDeLResumen()">Volver a editar</button>
+    </div>
+  </section>
+
+  <!-- PANTALLA 3: Confirmacion -->
+  <section id="pantallaFin" class="pantalla oculto">
+    <div class="inicio-contenido">
+      <div class="check-ok">✓</div>
+      <h1>Pedido enviado</h1>
+      <p class="subtitulo">Tu pedido se registro correctamente.</p>
+      <p id="numeroPedido" class="numero-pedido"></p>
+      <button class="btn btn-primario btn-grande" onclick="reiniciar()">Hacer otro pedido</button>
+    </div>
+  </section>
+
+  <!-- Toast de mensajes -->
+  <div id="toast" class="toast"></div>
+
+  <!-- Plantilla de tarjeta de producto (se clona por JS) -->
+  <template id="plantillaProducto">
+    <div class="tarjeta-producto">
+      <button class="btn-eliminar" title="Eliminar">×</button>
+
+      <div class="campo">
+        <label>Producto</label>
+        <div class="buscador">
+          <input type="text" class="input-producto" placeholder="Escribi para buscar…" autocomplete="off">
+          <div class="sugerencias oculto"></div>
+        </div>
+      </div>
+
+      <!-- Presentacion (se llena con las que tenga el producto) -->
+      <div class="opciones-presentacion oculto">
+        <label>Presentacion</label>
+        <div class="grupo-botones grupo-presentacion"></div>
+      </div>
+
+      <!-- Primera pregunta si el producto permite feteado -->
+      <div class="opciones-feteado oculto">
+        <label>¿Como lo queres?</label>
+        <div class="grupo-botones grupo-feteado">
+          <button type="button" class="chip" data-val="Feteado">Feteado</button>
+          <button type="button" class="chip" data-val="SinFetear">Sin fetear</button>
+        </div>
+      </div>
+
+      <!-- Peso y precio de referencia (se muestra al elegir presentacion o feteado) -->
+      <p class="peso-aprox"></p>
+
+      <!-- Cantidad (+ unidad para feteado) -->
+      <div class="fila-cantidad oculto">
+        <div class="campo campo-cantidad">
+          <label class="lbl-cantidad">Cantidad</label>
+          <input type="number" class="input-cantidad" min="1" step="1" inputmode="numeric" value="1">
+        </div>
+        <div class="campo campo-unidad oculto">
+          <label>Unidad</label>
+          <select class="select-unidad"></select>
+        </div>
+      </div>
+
+      <div class="campo campo-obs-prod oculto">
+        <label>Observaciones del producto</label>
+        <input type="text" class="input-obs-producto" placeholder="Opcional">
+      </div>
+    </div>
+  </template>
+
+  <?!= include('JavaScript'); ?>
+</body>
+</html>
