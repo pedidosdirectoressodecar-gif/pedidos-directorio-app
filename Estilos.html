@@ -1,0 +1,233 @@
+<style>
+  /* ====== Variables (el color principal se inyecta desde la config) ====== */
+  :root {
+    --color-principal: #00529B;
+    --color-principal-osc: #003f78;
+    --gris-texto: #374151;
+    --gris-suave: #6b7280;
+    --borde: #e5e7eb;
+    --fondo: #f9fafb;
+    --exito: #16a34a;
+    --error: #dc2626;
+    --radio: 14px;
+    --sombra: 0 2px 10px rgba(0,0,0,.06);
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  /* Banda decorativa superior: al inicio de la pagina, se va con el scroll */
+  .cenefa-superior {
+    width: 100%; height: 30px;
+    background-repeat: repeat-x;
+    background-position: top center;
+    background-size: auto 100%;
+  }
+
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    background: var(--fondo);
+    color: var(--gris-texto);
+    font-size: 16px;
+    line-height: 1.45;
+  }
+
+  .oculto { display: none !important; }
+
+  /* ====== Pantalla de carga ====== */
+  .pantalla-carga {
+    position: fixed; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    background: var(--fondo); z-index: 1000; gap: 14px; color: var(--gris-suave);
+  }
+  .spinner {
+    width: 42px; height: 42px; border-radius: 50%;
+    border: 4px solid var(--borde); border-top-color: var(--color-principal);
+    animation: girar .8s linear infinite;
+  }
+  @keyframes girar { to { transform: rotate(360deg); } }
+
+  /* ====== Layout general ====== */
+  .pantalla { min-height: 100vh; }
+  .contenido { padding: 16px 16px 120px; max-width: 640px; margin: 0 auto; }
+
+  .barra-superior {
+    position: sticky; top: 0; z-index: 800;
+    background: var(--color-principal); color: #fff;
+    display: flex; align-items: center; gap: 8px;
+    padding: 14px 16px; font-weight: 600; font-size: 17px;
+    box-shadow: var(--sombra);
+  }
+  .btn-volver {
+    background: none; border: none; color: #fff;
+    font-size: 30px; line-height: 1; cursor: pointer; padding: 0 6px;
+  }
+
+  /* ====== Pantallas centradas (inicio / fin) ====== */
+  .inicio-contenido {
+    min-height: 100vh; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+    padding: 24px; max-width: 480px; margin: 0 auto; gap: 12px;
+  }
+  .logo { max-width: 140px; max-height: 120px; margin-bottom: 8px; }
+  h1 { font-size: 26px; margin: 0; color: var(--color-principal); }
+  .subtitulo { color: var(--gris-suave); margin: 0 0 12px; }
+  .numero-pedido {
+    font-weight: 700; color: var(--color-principal);
+    background: #fff; padding: 10px 16px; border-radius: 10px;
+    box-shadow: var(--sombra);
+  }
+  .check-ok {
+    width: 74px; height: 74px; border-radius: 50%;
+    background: var(--exito); color: #fff; font-size: 42px;
+    display: flex; align-items: center; justify-content: center; margin-bottom: 8px;
+  }
+
+  /* ====== Campos ====== */
+  .campo { margin-bottom: 16px; display: flex; flex-direction: column; }
+  label { font-size: 14px; font-weight: 600; margin-bottom: 6px; color: var(--gris-texto); }
+  input, select, textarea {
+    font: inherit; padding: 13px 14px;
+    border: 1px solid var(--borde); border-radius: 10px;
+    background: #fff; width: 100%; outline: none;
+  }
+  /* Campo de fecha: iOS no lo estira solo; lo forzamos a ocupar el ancho
+     completo y alinear el texto a la izquierda como los demas campos. */
+  input[type="date"] {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 48px;
+    text-align: left;
+  }
+  input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+  input:focus, select:focus, textarea:focus {
+    border-color: var(--color-principal);
+    box-shadow: 0 0 0 3px rgba(0,82,155,.12);
+  }
+  .fila-doble { display: flex; gap: 12px; }
+  .fila-doble .campo { flex: 1; min-width: 0; }
+  /* En celular (pantalla angosta) se apilan: Horario debajo de Fecha */
+  @media (max-width: 480px) {
+    .fila-doble { flex-direction: column; gap: 0; }
+  }
+
+  .titulo-seccion {
+    font-size: 18px; margin: 24px 0 12px; color: var(--gris-texto);
+    border-bottom: 2px solid var(--borde); padding-bottom: 6px;
+  }
+
+  /* ====== Botones ====== */
+  .btn {
+    border: none; border-radius: 12px; font: inherit; font-weight: 600;
+    cursor: pointer; padding: 14px 18px; transition: transform .05s, opacity .15s;
+  }
+  .btn:active { transform: scale(.98); }
+  .btn-primario { background: var(--color-principal); color: #fff; }
+  .btn-secundario { background: #fff; color: var(--color-principal); border: 1px solid var(--color-principal); }
+  .btn-grande { width: 100%; font-size: 17px; padding: 16px; }
+  .btn-agregar {
+    width: 100%; background: #fff; color: var(--color-principal);
+    border: 2px dashed var(--color-principal); margin: 4px 0 8px;
+  }
+  .btn-enviar { margin-top: 20px; }
+
+  /* ====== Tarjeta de producto ====== */
+  .tarjeta-producto {
+    position: relative; background: #fff; border: 1px solid var(--borde);
+    border-radius: var(--radio); padding: 16px; margin-bottom: 14px;
+    box-shadow: var(--sombra);
+  }
+  .btn-eliminar {
+    position: absolute; top: 10px; right: 10px;
+    width: 30px; height: 30px; border-radius: 50%;
+    border: none; background: #fee2e2; color: var(--error);
+    font-size: 20px; line-height: 1; cursor: pointer;
+  }
+
+  /* ====== Buscador / autocomplete ====== */
+  .buscador { position: relative; }
+  .sugerencias {
+    position: absolute; top: 100%; left: 0; right: 0; z-index: 20;
+    background: #fff; border: 1px solid var(--borde); border-radius: 10px;
+    margin-top: 4px; max-height: 240px; overflow-y: auto; box-shadow: var(--sombra);
+  }
+  .sugerencia {
+    padding: 12px 14px; cursor: pointer; border-bottom: 1px solid var(--fondo);
+  }
+  .sugerencia:hover, .sugerencia.activa { background: var(--fondo); }
+  .sugerencia .cat { font-size: 12px; color: var(--gris-suave); display: block; }
+
+  /* ====== Grupos de chips (modalidad / presentacion) ====== */
+  .grupo-botones { display: flex; gap: 8px; }
+  .chip {
+    flex: 1; padding: 11px; border-radius: 10px;
+    border: 1px solid var(--borde); background: #fff;
+    font: inherit; cursor: pointer; color: var(--gris-texto);
+  }
+  .chip.activo { background: var(--color-principal); color: #fff; border-color: var(--color-principal); }
+  .opciones-feteado, .opciones-pieza { margin-bottom: 14px; }
+  .peso-aprox { font-size: 13px; color: var(--gris-suave); margin: 8px 0 0; }
+  .precio-ref { color: var(--gris-suave); font-size: 12px; }
+  .nota-fecha { font-size: 12px; color: var(--gris-suave); margin: 6px 0 0; line-height: 1.4; }
+  .nota-admin { color: var(--color-principal); font-weight: 600; }
+  .campo-clave { margin-top: 18px; opacity: .8; }
+  .campo-clave label { font-size: 12px; color: var(--gris-suave); }
+
+  .fila-cantidad { display: flex; gap: 12px; }
+  .campo-cantidad { flex: 1; }
+  .campo-unidad { flex: 1; }
+
+  /* ====== Toast ====== */
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(200%);
+    background: #111827; color: #fff; padding: 13px 20px; border-radius: 10px;
+    font-size: 14px; max-width: 90%; text-align: center; z-index: 2000;
+    transition: transform .3s, opacity .3s; box-shadow: 0 6px 20px rgba(0,0,0,.25);
+    opacity: 0; visibility: hidden; pointer-events: none;
+  }
+  .toast.mostrar { transform: translateX(-50%) translateY(0); opacity: 1; visibility: visible; }
+  .toast.error { background: var(--error); }
+
+  /* ====== Pantalla de resumen ====== */
+  .aviso-resumen { color: var(--gris-suave); font-size: 14px; margin: 4px 0 16px; }
+  .tarjeta-resumen-datos {
+    background: #fff; border: 1px solid var(--borde); border-radius: var(--radio);
+    padding: 6px 16px; box-shadow: var(--sombra); margin-bottom: 8px;
+  }
+  .dato-resumen {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 10px 0; border-bottom: 1px solid var(--fondo); gap: 12px;
+  }
+  .dato-resumen:last-child { border-bottom: none; }
+  .dato-resumen .etq { color: var(--gris-suave); font-size: 13px; }
+  .dato-resumen span:last-child { font-weight: 600; text-align: right; }
+
+  .contador-prod { font-size: 14px; color: var(--gris-suave); font-weight: 400; }
+
+  .item-resumen {
+    background: #fff; border: 1px solid var(--borde); border-radius: var(--radio);
+    padding: 14px 16px; margin-bottom: 10px; box-shadow: var(--sombra);
+    display: flex; align-items: center; gap: 12px;
+  }
+  .item-resumen .info { flex: 1; min-width: 0; }
+  .item-resumen .nombre-prod { font-weight: 700; color: var(--gris-texto); }
+  .item-resumen .detalle-prod { font-size: 13px; color: var(--gris-suave); margin-top: 2px; }
+  .item-resumen .obs-prod { font-size: 12px; color: var(--gris-suave); font-style: italic; margin-top: 4px; }
+
+  .cantidad-resumen { display: flex; align-items: center; gap: 6px; }
+  .cantidad-resumen button {
+    width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--borde);
+    background: var(--fondo); font-size: 20px; line-height: 1; cursor: pointer; color: var(--color-principal);
+  }
+  .cantidad-resumen input {
+    width: 56px; text-align: center; padding: 8px 4px; font-weight: 600;
+  }
+  .item-resumen .btn-borrar-item {
+    width: 34px; height: 34px; border-radius: 50%; border: none;
+    background: #fee2e2; color: var(--error); font-size: 18px; cursor: pointer; flex-shrink: 0;
+  }
+</style>
