@@ -1,0 +1,768 @@
+<script>
+/* ============================================================
+   Estado global y arranque
+   ============================================================ */
+var CATALOGO = [];
+var HORARIOS = [];
+var COOPERATIVAS = [];
+var CONFIG = {};
+var SUBMISSION_TOKEN = null; // se genera una vez por intento de envio
+var enviando = false;
+
+document.addEventListener('DOMContentLoaded', function () {
+  google.script.run
+    .withSuccessHandler(alIniciar)
+    .withFailureHandler(function (err) {
+      ocultarCarga();
+      mostrarToast('No se pudo cargar la app. Recarga la pagina.', true);
+    })
+    .getBootstrap();
+});
+
+function alIniciar(data) {
+  CATALOGO = data.catalogo || [];
+  HORARIOS = data.horarios || [];
+  COOPERATIVAS = data.cooperativas || [];
+  CONFIG = data.config || {};
+  aplicarConfig();
+  cargarHorarios();
+  cargarCooperativas();
+  aplicarRestriccionFecha();
+  ocultarCarga();
+  mostrarPantalla('pantallaInicio');
+}
+
+function aplicarConfig() {
+  if (CONFIG.colorPrincipal) {
+    document.documentElement.style.setProperty('--color-principal', CONFIG.colorPrincipal);
+  }
+  if (CONFIG.empresa) {
+    document.getElementById('tituloInicio').textContent = CONFIG.empresa;
+  }
+  if (CONFIG.logoDataUrl) {
+    var img = document.getElementById('logoEmpresa');
+    img.src = CONFIG.logoDataUrl;
+    img.style.display = 'block';
+  }
+  if (CONFIG.cenefaDataUrl) {
+    document.getElementById('cenefaSuperior').style.backgroundImage =
+      'url(' + CONFIG.cenefaDataUrl + ')';
+  }
+  if (CONFIG.linkCatalogo) {
+    document.getElementById('btnVerCatalogo').style.display = 'inline-block';
+  }
+}
+
+function cargarHorarios() {
+  var sel = document.getElementById('horaRetiro');
+  HORARIOS.forEach(function (h) {
+    var o = document.createElement('option');
+    o.value = h; o.textContent = h;
+    sel.appendChild(o);
+  });
+}
+
+function cargarCooperativas() {
+  var sel = document.getElementById('cooperativa');
+  COOPERATIVAS.forEach(function (c) {
+    var o = document.createElement('option');
+    o.value = c; o.textContent = c;
+    sel.appendChild(o);
+  });
+}
+
+/* ============================================================
+   Restriccion de fecha (regla del martes) + clave admin
+   ============================================================ */
+
+/**
+ * Calcula el proximo martes a partir de manana (Date a medianoche).
+ * Regla: entre hoy (pedido) y el retiro debe haber un martes; el martes
+ * mismo vale como retiro; no se puede pedir el mismo dia.
+ */
+function proximoMartes() {
+  var hoy = new Date();
+  hoy.setHours(0, 0, 0, 0);
+  var d = new Date(hoy);
+  d.setDate(d.getDate() + 1); // desde manana
+  while (d.getDay() !== 2) {  // 2 = martes
+    d.setDate(d.getDate() + 1);
+  }
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+/** Convierte un Date a "aaaa-mm-dd" para el atributo min del input date. */
+function fechaAIso(d) {
+  var mes = ('0' + (d.getMonth() + 1)).slice(-2);
+  var dia = ('0' + d.getDate()).slice(-2);
+  return d.getFullYear() + '-' + mes + '-' + dia;
+}
+
+/**
+ * Aplica la restriccion al calendario: setea el minimo al proximo martes,
+ * preselecciona la fecha de reunion si es valida, y muestra la nota.
+ * Si CLAVE_ADMIN_OK esta activa, no restringe.
+ */
+var CLAVE_ADMIN_OK = false;
+
+function aplicarRestriccionFecha() {
+  var input = document.getElementById('fechaRetiro');
+  var nota = document.getElementById('notaFecha');
+  if (!input) return;
+
+  // Enganchamos el validador instantaneo una sola vez
+  if (!input._validadorPuesto) {
+    input.addEventListener('change', validarFechaAlElegir);
+    input._validadorPuesto = true;
+  }
+
+  if (CLAVE_ADMIN_OK) {
+    input.removeAttribute('min');
+    if (nota) { nota.textContent = 'Modo sin restricciones activado.'; nota.className = 'nota-fecha nota-admin'; }
+    return;
+  }
+
+  var limite = proximoMartes();
+  input.min = fechaAIso(limite);
+
+  // Si la fecha elegida quedo por debajo del minimo, la limpiamos
+  if (input.value && input.value < input.min) input.value = '';
+
+  // Preseleccionar la fecha de reunion si viene en la config y es valida
+  if (CONFIG.fechaReunion && !input.value) {
+    if (CONFIG.fechaReunion >= input.min) input.value = CONFIG.fechaReunion;
+  }
+
+  if (nota) {
+    nota.textContent = 'Solo se pueden elegir fechas posteriores al proximo martes de preparacion.';
+    nota.className = 'nota-fecha';
+  }
+}
+
+/**
+ * Se dispara apenas el usuario elige una fecha. Si no cumple la regla del
+ * martes (y no hay clave admin), muestra el aviso y revierte la seleccion,
+ * para que no cargue todo el pedido al pedo.
+ */
+function validarFechaAlElegir() {
+  if (CLAVE_ADMIN_OK) return;
+  var input = document.getElementById('fechaRetiro');
+  if (!input.value) return;
+  var limite = fechaAIso(proximoMartes());
+  if (input.value < limite) {
+    mostrarToast('Esa fecha no cumple el plazo de preparacion. Elegi una fecha posterior al proximo martes.', true);
+    input.value = '';
+  }
+}
+
+/**
+ * Se llama al escribir en el campo Clave. No valida contra la clave real
+ * (esa se chequea en el servidor); solo desbloquea el calendario si el
+ * campo tiene algo escrito, para que la directora pueda elegir cualquier fecha.
+ * El servidor rechaza si la clave es incorrecta Y la fecha es invalida.
+ */
+function alCambiarClave() {
+  var val = document.getElementById('claveAdmin').value.trim();
+  CLAVE_ADMIN_OK = (val !== '');
+  aplicarRestriccionFecha();
+}
+
+/* ============================================================
+   Navegacion entre pantallas
+   ============================================================ */
+function ocultarCarga() { document.getElementById('pantallaCarga').classList.add('oculto'); }
+
+function mostrarPantalla(id) {
+  ['pantallaInicio', 'pantallaFormulario', 'pantallaResumen', 'pantallaFin'].forEach(function (p) {
+    document.getElementById(p).classList.add('oculto');
+  });
+  document.getElementById(id).classList.remove('oculto');
+  window.scrollTo(0, 0);
+}
+
+function irAFormulario() {
+  mostrarPantalla('pantallaFormulario');
+  if (document.querySelectorAll('.tarjeta-producto').length === 0) {
+    agregarTarjetaProducto();
+  }
+}
+function volverInicio() { mostrarPantalla('pantallaInicio'); }
+function abrirCatalogo() { if (CONFIG.linkCatalogo) window.open(CONFIG.linkCatalogo, '_blank'); }
+
+function reiniciar() {
+  document.getElementById('nombre').value = '';
+  document.getElementById('cooperativa').value = '';
+  document.getElementById('fechaRetiro').value = '';
+  document.getElementById('horaRetiro').value = '';
+  document.getElementById('observaciones').value = '';
+  document.getElementById('claveAdmin').value = '';
+  document.getElementById('listaProductos').innerHTML = '';
+  CLAVE_ADMIN_OK = false;
+  aplicarRestriccionFecha();
+  SUBMISSION_TOKEN = null;
+  PEDIDO_ACTUAL = null;
+  mostrarPantalla('pantallaInicio');
+}
+
+/* ============================================================
+   Tarjetas de producto
+   ============================================================ */
+function agregarTarjetaProducto() {
+  var tpl = document.getElementById('plantillaProducto');
+  var nodo = tpl.content.cloneNode(true);
+  var tarjeta = nodo.querySelector('.tarjeta-producto');
+  document.getElementById('listaProductos').appendChild(nodo);
+  configurarTarjeta(tarjeta);
+  tarjeta.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function configurarTarjeta(tarjeta) {
+  tarjeta._prod = null;   // producto agrupado del catalogo
+  tarjeta._pres = null;   // presentacion elegida (objeto)
+  tarjeta._feteado = false;
+
+  tarjeta.querySelector('.btn-eliminar').addEventListener('click', function () {
+    tarjeta.remove();
+  });
+
+  configurarBuscador(tarjeta);
+
+  // Chips de feteado (Pieza entera / Feteado) — solo aparecen si corresponde
+  tarjeta.querySelectorAll('.grupo-feteado .chip').forEach(function (chip) {
+    chip.addEventListener('click', function () {
+      seleccionarChip(tarjeta, '.grupo-feteado', chip);
+      alElegirFeteado(tarjeta, chip.dataset.val);
+    });
+  });
+}
+
+function seleccionarChip(tarjeta, grupoSel, chip) {
+  tarjeta.querySelectorAll(grupoSel + ' .chip').forEach(function (c) { c.classList.remove('activo'); });
+  chip.classList.add('activo');
+}
+
+/* ------------------ Buscador / autocomplete ------------------ */
+function configurarBuscador(tarjeta) {
+  var input = tarjeta.querySelector('.input-producto');
+  var caja = tarjeta.querySelector('.sugerencias');
+
+  input.addEventListener('input', function () {
+    var q = quitarTildes(input.value.trim().toLowerCase());
+    if (q === '') { caja.classList.add('oculto'); return; }
+    var res = CATALOGO.filter(function (p) {
+      return quitarTildes(p.nombre.toLowerCase()).indexOf(q) !== -1;
+    }).slice(0, 8);
+    pintarSugerencias(tarjeta, caja, res);
+  });
+
+  input.addEventListener('focus', function () {
+    if (input.value.trim() !== '') input.dispatchEvent(new Event('input'));
+  });
+
+  document.addEventListener('click', function (e) {
+    if (!tarjeta.querySelector('.buscador').contains(e.target)) caja.classList.add('oculto');
+  });
+}
+
+function pintarSugerencias(tarjeta, caja, lista) {
+  caja.innerHTML = '';
+  if (lista.length === 0) {
+    caja.innerHTML = '<div class="sugerencia" style="color:#9ca3af">Sin resultados</div>';
+    caja.classList.remove('oculto');
+    return;
+  }
+  lista.forEach(function (p) {
+    var div = document.createElement('div');
+    div.className = 'sugerencia';
+    div.innerHTML = escaparHtmlCliente(p.nombre) +
+      (p.categoria ? '<span class="cat">' + escaparHtmlCliente(p.categoria) + '</span>' : '');
+    div.addEventListener('click', function () { elegirProducto(tarjeta, p); });
+    caja.appendChild(div);
+  });
+  caja.classList.remove('oculto');
+}
+
+function elegirProducto(tarjeta, prod) {
+  tarjeta._prod = prod;
+  tarjeta.querySelector('.input-producto').value = prod.nombre;
+  tarjeta.querySelector('.sugerencias').classList.add('oculto');
+  resetTarjetaOpciones(tarjeta);
+
+  // ¿El producto permite feteado? (tiene alguna presentacion con feteado)
+  var permiteFet = prod.presentaciones.some(function (p) { return p.permiteFeteado; });
+
+  if (permiteFet) {
+    // Primero preguntar: Feteado / Sin fetear
+    tarjeta.querySelector('.opciones-feteado').classList.remove('oculto');
+    tarjeta.querySelectorAll('.grupo-feteado .chip').forEach(function (c) { c.classList.remove('activo'); });
+  } else {
+    // No permite feteado -> ir directo a presentaciones (o cantidad si hay una sola)
+    mostrarPresentaciones(tarjeta);
+  }
+}
+
+/**
+ * Muestra los chips de presentaciones (Minipieza / Media pieza / Pieza entera).
+ * Si hay una sola, la elige automaticamente.
+ */
+function mostrarPresentaciones(tarjeta) {
+  var prod = tarjeta._prod;
+  var cont = tarjeta.querySelector('.grupo-presentacion');
+  cont.innerHTML = '';
+
+  if (prod.presentaciones.length === 1) {
+    elegirPresentacion(tarjeta, prod.presentaciones[0]);
+    return;
+  }
+
+  prod.presentaciones.forEach(function (pres) {
+    var chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'chip';
+    chip.textContent = pres.presentacion;
+    chip.addEventListener('click', function () {
+      seleccionarChip(tarjeta, '.grupo-presentacion', chip);
+      elegirPresentacion(tarjeta, pres);
+    });
+    cont.appendChild(chip);
+  });
+  tarjeta.querySelector('.opciones-presentacion').classList.remove('oculto');
+}
+
+function resetTarjetaOpciones(tarjeta) {
+  tarjeta.querySelector('.opciones-presentacion').classList.add('oculto');
+  tarjeta.querySelector('.opciones-feteado').classList.add('oculto');
+  tarjeta.querySelector('.fila-cantidad').classList.add('oculto');
+  tarjeta.querySelector('.campo-obs-prod').classList.add('oculto');
+  tarjeta.querySelector('.campo-unidad').classList.add('oculto');
+  tarjeta.querySelector('.peso-aprox').textContent = '';
+  tarjeta._pres = null;
+  tarjeta._feteado = false;
+}
+
+/**
+ * Se llama al tocar "Feteado" o "Sin fetear".
+ */
+function alElegirFeteado(tarjeta, valor) {
+  var prod = tarjeta._prod;
+
+  if (valor === 'Feteado') {
+    tarjeta._feteado = true;
+    // Feteado = de la pieza entera. Buscamos esa presentacion para su codigo.
+    var entera = prod.presentaciones.filter(function (p) {
+      return p.presentacion.toLowerCase() === 'pieza entera' && p.permiteFeteado;
+    })[0] || prod.presentaciones.filter(function (p) { return p.permiteFeteado; })[0];
+    tarjeta._pres = entera;
+
+    // Ocultar presentaciones (no aplican al feteado)
+    tarjeta.querySelector('.opciones-presentacion').classList.add('oculto');
+    // En feteado no mostramos peso de pieza, pero si el precio de referencia
+    var contPeso = tarjeta.querySelector('.peso-aprox');
+    var txtP = textoPrecioRef(entera);
+    if (txtP) {
+      contPeso.innerHTML = '<span class="precio-ref">' + txtP + '</span>';
+    } else {
+      contPeso.textContent = '';
+    }
+
+    // Cantidad + unidad (Gramos / Kilogramos)
+    var sel = tarjeta.querySelector('.select-unidad');
+    sel.innerHTML = '';
+    ['Gramos', 'Kilogramos'].forEach(function (u) {
+      var o = document.createElement('option'); o.value = u; o.textContent = u; sel.appendChild(o);
+    });
+    tarjeta.querySelector('.campo-unidad').classList.remove('oculto');
+    var input = tarjeta.querySelector('.input-cantidad');
+    input.step = 'any'; input.min = '0'; input.value = 500;
+    tarjeta.querySelector('.lbl-cantidad').textContent = 'Cantidad';
+    tarjeta.querySelector('.fila-cantidad').classList.remove('oculto');
+    tarjeta.querySelector('.campo-obs-prod').classList.remove('oculto');
+  } else {
+    // Sin fetear -> mostrar presentaciones
+    tarjeta._feteado = false;
+    tarjeta.querySelector('.fila-cantidad').classList.add('oculto');
+    tarjeta.querySelector('.campo-unidad').classList.add('oculto');
+    tarjeta.querySelector('.campo-obs-prod').classList.add('oculto');
+    mostrarPresentaciones(tarjeta);
+  }
+}
+
+/**
+ * Se llama al elegir una presentacion (Sin fetear).
+ */
+function elegirPresentacion(tarjeta, pres) {
+  tarjeta._pres = pres;
+  tarjeta._feteado = false;
+
+  pintarPesoPrecio(tarjeta, pres);
+
+  mostrarCantidadPorPieza(tarjeta, pres);
+}
+
+/**
+ * Pinta el peso aproximado y, debajo, el precio por kg de referencia (en gris).
+ * El precio es solo informativo: no se suma ni se calcula un total.
+ */
+function pintarPesoPrecio(tarjeta, pres) {
+  var cont = tarjeta.querySelector('.peso-aprox');
+  var html = '';
+  if (pres.pesoKg > 0) {
+    html += 'Peso aproximado: ' + formatearPeso(pres.pesoKg) + ' c/u';
+  }
+  var txtPrecio = textoPrecioRef(pres);
+  if (txtPrecio) {
+    html += (html ? '<br>' : '') + '<span class="precio-ref">' + txtPrecio + '</span>';
+  }
+  cont.innerHTML = html;
+}
+
+/**
+ * Formatea un precio en pesos argentinos: 4500 -> "$4.500".
+ */
+function formatearPrecio(n) {
+  var num = Number(n);
+  if (!isFinite(num) || num <= 0) return '';
+  return '$' + Math.round(num).toLocaleString('es-AR');
+}
+
+/**
+ * Arma el texto del precio de referencia segun la unidad de venta:
+ * kg -> "$X/kg", unidad -> "$X c/u", caja -> "$X por caja".
+ */
+function textoPrecioRef(pres) {
+  if (!pres || !(pres.precioKg > 0)) return '';
+  var base = formatearPrecio(pres.precioKg);
+  var uni = (pres.unidadVenta || '').toLowerCase();
+  var sufijo;
+  if (uni === 'kg') sufijo = '/kg';
+  else if (uni === 'caja') sufijo = ' por caja';
+  else sufijo = ' c/u'; // unidad u otros
+  return 'Precio de referencia: ' + base + sufijo;
+}
+
+/**
+ * Muestra el campo de cantidad para una presentacion NO feteada. Enteros.
+ */
+function mostrarCantidadPorPieza(tarjeta, pres) {
+  tarjeta.querySelector('.campo-unidad').classList.add('oculto');
+  var input = tarjeta.querySelector('.input-cantidad');
+  input.step = '1'; input.min = '1';
+  // Siempre arranca en 1 (evita arrastrar el 500 que deja el modo feteado)
+  input.value = 1;
+
+  var lbl = tarjeta.querySelector('.lbl-cantidad');
+  var uni = (pres.unidadVenta || '').toLowerCase();
+  if (uni === 'caja') lbl.textContent = 'Cantidad de cajas';
+  else if (uni === 'unidad') lbl.textContent = 'Cantidad de unidades';
+  else lbl.textContent = 'Cantidad';
+
+  tarjeta.querySelector('.fila-cantidad').classList.remove('oculto');
+  tarjeta.querySelector('.campo-obs-prod').classList.remove('oculto');
+}
+
+/**
+ * Formatea un peso en kg devolviendo el TEXTO con su unidad.
+ * Menos de 1 kg -> gramos ("0,3" -> "300 g"); 1 o mas -> kg ("1,8" -> "1,8 kg").
+ */
+function formatearPeso(n) {
+  var num = Number(n);
+  if (!isFinite(num) || num <= 0) return '';
+  if (num < 1) {
+    return Math.round(num * 1000) + ' g';
+  }
+  var s = (Math.round(num * 100) / 100).toString().replace('.', ',');
+  return s + ' kg';
+}
+
+/* ============================================================
+   Recoleccion y envio
+   ============================================================ */
+function recolectarProductos() {
+  var tarjetas = document.querySelectorAll('.tarjeta-producto');
+  var lista = [];
+  for (var i = 0; i < tarjetas.length; i++) {
+    var t = tarjetas[i];
+    var prod = t._prod;
+    var pres = t._pres;
+    if (!prod) { return { error: 'Hay un producto sin seleccionar (tarjeta ' + (i + 1) + ').' }; }
+    if (!pres) { return { error: 'Elegi la presentacion de "' + prod.nombre + '".' }; }
+
+    var esEntera = pres.presentacion.toLowerCase() === 'pieza entera';
+
+    // Si es Pieza entera con feteado disponible, hay que haber elegido Entera o Feteado
+    if (esEntera && pres.permiteFeteado) {
+      var eligioSub = t.querySelector('.grupo-feteado .chip.activo');
+      if (!eligioSub) {
+        return { error: 'En "' + prod.nombre + '" elegi Pieza entera o Feteado.' };
+      }
+    }
+
+    var cantidad, unidad, modalidadTxt, pesoAprox = '', pesoUnit = 0;
+
+    if (t._feteado) {
+      // Feteado: cantidad decimal + unidad (Gramos/Kilogramos)
+      cantidad = parseFloat(t.querySelector('.input-cantidad').value);
+      if (!cantidad || cantidad <= 0) {
+        return { error: 'Cantidad invalida en "' + prod.nombre + '".' };
+      }
+      unidad = t.querySelector('.select-unidad').value;
+      modalidadTxt = 'Feteado';
+    } else {
+      // Por pieza/unidad/caja: entero
+      cantidad = parseInt(t.querySelector('.input-cantidad').value, 10);
+      if (!cantidad || cantidad < 1) {
+        return { error: 'Indica la cantidad en "' + prod.nombre + '".' };
+      }
+      unidad = pres.unidadVenta;
+      modalidadTxt = pres.presentacion; // "Minipieza" / "Media pieza" / "Pieza entera"
+      pesoUnit = pres.pesoKg;
+      if (pesoUnit > 0) pesoAprox = formatearPeso(pesoUnit) + ' c/u';
+    }
+
+    lista.push({
+      codigo: pres.codigo,
+      producto: prod.nombre,
+      presentacion: pres.presentacion,
+      modalidad: modalidadTxt,
+      feteado: t._feteado,
+      cantidad: cantidad,
+      unidad: unidad,
+      pesoAproximado: pesoAprox,
+      precioKg: pres.precioKg || 0,
+      _pesoUnit: pesoUnit,
+      observaciones: t.querySelector('.input-obs-producto').value.trim()
+    });
+  }
+  return { productos: lista };
+}
+
+/* ============================================================
+   Paso de resumen: enviarPedido valida y muestra el resumen.
+   El envio real ocurre en confirmarEnvio().
+   ============================================================ */
+var PEDIDO_ACTUAL = null; // datos preparados para enviar (editables en el resumen)
+
+function enviarPedido() {
+  var nombre = document.getElementById('nombre').value.trim();
+  var cooperativa = document.getElementById('cooperativa').value;
+  var fechaRetiro = document.getElementById('fechaRetiro').value;
+  var horaRetiro = document.getElementById('horaRetiro').value;
+  var observaciones = document.getElementById('observaciones').value.trim();
+
+  if (!nombre) return mostrarToast('Ingresa tu nombre y apellido.', true);
+  if (!cooperativa) return mostrarToast('Elegi la cooperativa.', true);
+  if (!fechaRetiro) return mostrarToast('Elegi la fecha de retiro.', true);
+  if (!horaRetiro) return mostrarToast('Elegi el horario.', true);
+
+  var prods = recolectarProductos();
+  if (prods.error) return mostrarToast(prods.error, true);
+  if (prods.productos.length === 0) return mostrarToast('Agrega al menos un producto.', true);
+
+  PEDIDO_ACTUAL = {
+    nombre: nombre,
+    cooperativa: cooperativa,
+    fechaRetiro: formatearFecha(fechaRetiro),
+    horaRetiro: horaRetiro,
+    observaciones: observaciones,
+    claveAdmin: document.getElementById('claveAdmin').value.trim(),
+    productos: prods.productos
+  };
+
+  pintarResumen();
+  mostrarPantalla('pantallaResumen');
+}
+
+/**
+ * Dibuja la pantalla de resumen a partir de PEDIDO_ACTUAL.
+ */
+function pintarResumen() {
+  var p = PEDIDO_ACTUAL;
+  document.getElementById('resNombre').textContent = p.nombre;
+  document.getElementById('resCooperativa').textContent = p.cooperativa;
+  document.getElementById('resFecha').textContent = p.fechaRetiro;
+  document.getElementById('resHora').textContent = p.horaRetiro;
+
+  var obsCont = document.getElementById('resObsCont');
+  if (p.observaciones) {
+    document.getElementById('resObs').textContent = p.observaciones;
+    obsCont.style.display = '';
+  } else {
+    obsCont.style.display = 'none';
+  }
+
+  document.getElementById('resContadorProd').textContent =
+    '(' + p.productos.length + ')';
+
+  var cont = document.getElementById('listaResumen');
+  cont.innerHTML = '';
+
+  p.productos.forEach(function (prod, idx) {
+    var div = document.createElement('div');
+    div.className = 'item-resumen';
+
+    // Detalle: modalidad/presentacion + peso aproximado
+    // (el codigo NO se muestra en la app; es interno para logistica)
+    var detalle = prod.modalidad || '';
+    if (prod.pesoAproximado) detalle += (detalle ? ' · ' : '') + '≈ ' + prod.pesoAproximado;
+    if (prod.precioKg > 0) {
+      var uniP = (prod.unidad || '').toLowerCase();
+      var sufP;
+      if (uniP === 'kg' || prod.feteado) sufP = '/kg';
+      else if (uniP === 'caja') sufP = ' por caja';
+      else sufP = ' c/u';
+      detalle += (detalle ? ' · ' : '') + formatearPrecio(prod.precioKg) + sufP;
+    }
+
+    // Feteado -> cantidad decimal con unidad; resto -> entero
+    var esPiezaItem = !prod.feteado;
+    var stepAttr = esPiezaItem ? '1' : 'any';
+
+    // Texto de la unidad al lado de la cantidad
+    var unidadMostrar = prod.unidad;
+    if (prod.feteado) {
+      unidadMostrar = (prod.unidad.toLowerCase() === 'gramos') ? 'g' : 'kg';
+    } else {
+      var u = (prod.unidad || '').toLowerCase();
+      if (u === 'unidad') unidadMostrar = (prod.cantidad != 1) ? 'unidades' : 'unidad';
+      else if (u === 'caja') unidadMostrar = (prod.cantidad != 1) ? 'cajas' : 'caja';
+      else unidadMostrar = (prod.cantidad != 1) ? (prod.presentacion.toLowerCase() + 's') : prod.presentacion.toLowerCase();
+    }
+
+    div.innerHTML =
+      '<div class="info">' +
+        '<div class="nombre-prod">' + escaparHtmlCliente(prod.producto) + '</div>' +
+        (detalle ? '<div class="detalle-prod">' + escaparHtmlCliente(detalle) + '</div>' : '') +
+        (prod.observaciones ? '<div class="obs-prod">' + escaparHtmlCliente(prod.observaciones) + '</div>' : '') +
+      '</div>' +
+      '<div class="cantidad-resumen">' +
+        '<button type="button" class="menos">−</button>' +
+        '<input type="number" class="input-cant-res" min="1" step="' + stepAttr + '" inputmode="' + (esPiezaItem ? 'numeric' : 'decimal') + '" value="' + prod.cantidad + '">' +
+        '<span class="unidad-res">' + escaparHtmlCliente(unidadMostrar) + '</span>' +
+        '<button type="button" class="mas">+</button>' +
+      '</div>' +
+      '<button type="button" class="btn-borrar-item" title="Eliminar">×</button>';
+
+    // Editar cantidad
+    var input = div.querySelector('.input-cant-res');
+    function fijarCantidad(val) {
+      if (esPiezaItem) { val = Math.round(val); if (val < 1) val = 1; }
+      else { if (!val || val <= 0) val = 1; }
+      PEDIDO_ACTUAL.productos[idx].cantidad = val;
+      pintarResumen();
+    }
+    input.addEventListener('change', function () {
+      fijarCantidad(parseFloat(input.value));
+    });
+    div.querySelector('.menos').addEventListener('click', function () {
+      fijarCantidad((parseFloat(input.value) || 1) - 1);
+    });
+    div.querySelector('.mas').addEventListener('click', function () {
+      fijarCantidad((parseFloat(input.value) || 0) + 1);
+    });
+
+    // Eliminar
+    div.querySelector('.btn-borrar-item').addEventListener('click', function () {
+      PEDIDO_ACTUAL.productos.splice(idx, 1);
+      if (PEDIDO_ACTUAL.productos.length === 0) {
+        mostrarToast('Agrega al menos un producto.', false);
+        mostrarPantalla('pantallaFormulario');
+      } else {
+        pintarResumen();
+      }
+    });
+
+    cont.appendChild(div);
+  });
+}
+
+function volverDeLResumen() {
+  mostrarPantalla('pantallaFormulario');
+}
+
+/**
+ * Envio real al servidor (se llama desde "Confirmar y enviar").
+ */
+function confirmarEnvio() {
+  if (enviando) return;
+  if (!PEDIDO_ACTUAL || !PEDIDO_ACTUAL.productos.length) {
+    return mostrarToast('Agrega al menos un producto.', true);
+  }
+
+  if (!SUBMISSION_TOKEN) SUBMISSION_TOKEN = 'tok-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+
+  // Limpiamos campos internos antes de mandar (ej: _pesoUnit).
+  var productosLimpios = PEDIDO_ACTUAL.productos.map(function (p) {
+    return {
+      codigo: p.codigo || '',
+      producto: p.producto,
+      presentacion: p.presentacion || '',
+      modalidad: p.modalidad,
+      cantidad: p.cantidad,
+      unidad: p.unidad,
+      pesoAproximado: p.pesoAproximado || '',
+      observaciones: p.observaciones || ''
+    };
+  });
+
+  var datos = {
+    nombre: PEDIDO_ACTUAL.nombre,
+    cooperativa: PEDIDO_ACTUAL.cooperativa,
+    fechaRetiro: PEDIDO_ACTUAL.fechaRetiro,
+    horaRetiro: PEDIDO_ACTUAL.horaRetiro,
+    observaciones: PEDIDO_ACTUAL.observaciones,
+    claveAdmin: PEDIDO_ACTUAL.claveAdmin || '',
+    productos: productosLimpios,
+    submissionToken: SUBMISSION_TOKEN
+  };
+
+  enviando = true;
+  var btn = document.querySelector('#pantallaResumen .btn-enviar');
+  btn.disabled = true; btn.textContent = 'Enviando…';
+
+  google.script.run
+    .withSuccessHandler(function (resp) {
+      enviando = false;
+      btn.disabled = false; btn.textContent = 'Confirmar y enviar';
+      if (resp && resp.ok) {
+        document.getElementById('numeroPedido').textContent = resp.idPedido;
+        mostrarPantalla('pantallaFin');
+      } else {
+        mostrarToast((resp && resp.mensaje) || 'No se pudo enviar.', true);
+      }
+    })
+    .withFailureHandler(function (err) {
+      enviando = false;
+      btn.disabled = false; btn.textContent = 'Confirmar y enviar';
+      mostrarToast('Error al enviar: ' + err.message, true);
+    })
+    .guardarPedido(datos);
+}
+
+/* ============================================================
+   Utilidades de cliente
+   ============================================================ */
+function quitarTildes(s) { return s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+
+function escaparHtmlCliente(t) {
+  var div = document.createElement('div');
+  div.textContent = t == null ? '' : String(t);
+  return div.innerHTML;
+}
+
+function formatearFecha(iso) {
+  // iso viene como AAAA-MM-DD -> DD/MM/AAAA
+  if (!iso) return '';
+  var p = iso.split('-');
+  return p.length === 3 ? (p[2] + '/' + p[1] + '/' + p[0]) : iso;
+}
+
+var toastTimer = null;
+function mostrarToast(msg, esError) {
+  var t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast mostrar' + (esError ? ' error' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { t.className = 'toast'; }, 3500);
+}
+</script>
